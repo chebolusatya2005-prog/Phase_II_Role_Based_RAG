@@ -6,3 +6,5 @@ __pycache__/
 vectorstores/
 .vscode/
 data/
+venv311/
+app/rag_pipeline_backup.py

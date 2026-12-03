@@ -18,7 +18,7 @@ from langchain_community.document_loaders import (
 )
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 
 from app.config import (
     STUDENT_DATA_DIR,
@@ -168,7 +168,7 @@ def main():
     print("Supabase connection initialized.")
 
     # 3. Initialize embedding model
-    embeddings = HuggingFaceEmbeddings(
+    embeddings = FastEmbedEmbeddings(
         model_name=EMBEDDING_MODEL
     )
 

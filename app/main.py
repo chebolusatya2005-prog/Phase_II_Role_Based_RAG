@@ -97,7 +97,8 @@ def chat(
         answer = answer_question(
             question=request.question,
             role=role,
-            access_token=credentials.credentials
+            access_token=credentials.credentials,
+            user_id=user["user_id"]
         )
 
         logger.info("RAG pipeline completed successfully")
