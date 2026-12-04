@@ -34,6 +34,7 @@ def get_embeddings():
         "FastEmbed model loaded in %.2f seconds",
         time.perf_counter() - start_time
     )
+
     return model
 
 
@@ -47,6 +48,8 @@ def is_live_data_question(question: str) -> bool:
         "my progress",
         "my readiness",
         "readiness score",
+        "average readiness",
+        "batch",
         "attendance",
         "assignment completion",
         "my course",
@@ -54,6 +57,8 @@ def is_live_data_question(question: str) -> bool:
         "my score",
         "my performance",
         "placement ready",
+        "placement-ready",
+        "placement readiness",
         "risk level",
         "student records",
         "student learning records",
@@ -69,6 +74,14 @@ def is_live_data_question(question: str) -> bool:
         "practice hours",
         "assessment score",
         "coding accuracy",
+        "recommended topic",
+        "recommended topics",
+        "most recommended topics",
+        "topic recommendations",
+        "which topics",
+        "topics recommended",
+        "popular topics",
+        "topic distribution",
     ]
 
     return any(keyword in q for keyword in keywords)
@@ -195,28 +208,154 @@ def get_live_data_context(supabase, role: str, user_id: str) -> str:
 
     elif role == "admin":
 
-        # Retrieve risk-level information for all learning records.
+        # Retrieve all fields required for Admin analytics.
         result = (
             supabase.table("student_learning_data")
-            .select("student_id, risk_level", count="exact")
+            .select(
+                "student_id, batch_id, overall_readiness_score, "
+                "placement_ready, risk_level, recommended_topic",
+                count="exact"
+            )
             .limit(1000)
             .execute()
         )
 
         learning_records = result.data or []
 
+        # 1. Calculate risk-level distribution.
         risk_distribution = {}
 
+        # 2. Calculate placement-readiness distribution.
+        placement_distribution = {}
+
+        # 3. Group readiness scores by batch.
+        batch_data = {}
+
+        # 4. Calculate recommended-topic distribution.
+        topic_distribution = {}
+
         for record in learning_records:
+
+            student_id = record.get("student_id")
+
+            # Risk-level counts.
             risk = record.get("risk_level") or "Unknown"
 
             risk_distribution[risk] = (
                 risk_distribution.get(risk, 0) + 1
             )
 
+            # Placement-readiness counts.
+            placement_status = (
+                record.get("placement_ready") or "Unknown"
+            ).strip()
+
+            if placement_status not in placement_distribution:
+                placement_distribution[placement_status] = {
+                    "total_records": 0,
+                    "distinct_students": set()
+                }
+
+            placement_distribution[placement_status][
+                "total_records"
+            ] += 1
+
+            if student_id is not None:
+                placement_distribution[placement_status][
+                    "distinct_students"
+                ].add(student_id)
+
+            # Batch-wise readiness scores.
+            batch_id = record.get("batch_id") or "Unknown"
+
+            if batch_id not in batch_data:
+                batch_data[batch_id] = {
+                    "scores": [],
+                    "students": set(),
+                    "total_learning_records": 0
+                }
+
+            batch_data[batch_id]["total_learning_records"] += 1
+
+            if student_id is not None:
+                batch_data[batch_id]["students"].add(student_id)
+
+            score = record.get("overall_readiness_score")
+
+            if score is not None:
+                batch_data[batch_id]["scores"].append(float(score))
+
+            # Recommended-topic counts.
+            topic = (
+                record.get("recommended_topic") or "Unknown"
+            ).strip()
+
+            if topic not in topic_distribution:
+                topic_distribution[topic] = {
+                    "total_records": 0,
+                    "distinct_students": set()
+                }
+
+            topic_distribution[topic]["total_records"] += 1
+
+            if student_id is not None:
+                topic_distribution[topic][
+                    "distinct_students"
+                ].add(student_id)
+
+        # Prepare batch-wise summary.
+        batch_readiness_summary = {}
+
+        for batch_id, data in batch_data.items():
+
+            scores = data["scores"]
+
+            average_score = (
+                round(sum(scores) / len(scores), 2)
+                if scores else None
+            )
+
+            batch_readiness_summary[batch_id] = {
+                "total_learning_records": data["total_learning_records"],
+                "distinct_students": len(data["students"]),
+                "average_readiness_score": average_score
+            }
+
+        # Prepare placement distribution for JSON output.
+        placement_summary = {}
+
+        for status, data in placement_distribution.items():
+
+            placement_summary[status] = {
+                "total_records": data["total_records"],
+                "distinct_students": len(data["distinct_students"])
+            }
+
+        # Prepare recommended-topic summary.
+        recommended_topic_summary = {}
+
+        for topic, data in topic_distribution.items():
+
+            recommended_topic_summary[topic] = {
+                "total_records": data["total_records"],
+                "distinct_students": len(data["distinct_students"])
+            }
+
+        # Sort topics by number of students, highest first.
+        recommended_topic_summary = dict(
+            sorted(
+                recommended_topic_summary.items(),
+                key=lambda item: item[1]["distinct_students"],
+                reverse=True
+            )
+        )
+
         records = {
             "total_student_learning_records": result.count,
-            "risk_level_distribution_by_record": risk_distribution
+            "risk_level_distribution_by_record": risk_distribution,
+            "placement_readiness_distribution": placement_summary,
+            "batch_wise_readiness_summary": batch_readiness_summary,
+            "recommended_topic_distribution": recommended_topic_summary
         }
 
     else:
@@ -326,6 +465,15 @@ Rules:
 - Present numerical values accurately.
 - When an exact database count is supplied, report that number exactly.
   Never estimate or invent counts.
+- For batch-wise readiness questions, use the matching batch ID and
+  its average_readiness_score from the live database context.
+- For placement-readiness questions, use the exact Yes/No counts and
+  distinguish learning records from distinct students when relevant.
+- For recommended-topic questions, use the
+  recommended_topic_distribution from the live database context.
+- Identify the most recommended topics by comparing their
+  distinct_students counts.
+- Report topic counts accurately. Do not invent missing topics or counts.
 - For trainer questions, identify courses from assigned students'
   learning records. Do not claim a course is directly assigned to
   the trainer unless the data establishes that.
